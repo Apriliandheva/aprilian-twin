@@ -8,7 +8,7 @@ on:
         required: false
         default: ''
       apk_file:
-        description: 'Nama file APK di Release'
+        description: 'Nama file APK/XAPK di Release'
         required: true
         default: 'AprilianValentino-v0.1.0-build16.apk'
       new_package:
@@ -70,12 +70,41 @@ jobs:
           "$SDKM" "build-tools;35.0.0"
           echo "$ANDROID_HOME/build-tools/35.0.0" >> "$GITHUB_PATH"
 
+      - name: Gabungkan XAPK jadi APK
+        run: |
+          if unzip -Z1 input/source.apk | grep -qx AndroidManifest.xml; then
+            echo "APK biasa, dilewati"
+            exit 0
+          fi
+          mkdir -p xapk/all xapk/apks
+          unzip -q input/source.apk -d xapk/all
+          find xapk/all -name '*.apk' -exec cp {} xapk/apks/ \;
+          N=$(find xapk/apks -name '*.apk' | wc -l)
+          echo "Jumlah APK di dalam paket: $N"
+          [ "$N" -gt 0 ] || { echo "::error::Tidak ada APK di dalam file"; exit 1; }
+          if [ "$N" -eq 1 ]; then
+            cp xapk/apks/*.apk input/source.apk
+          else
+            gh release download -R REAndroid/APKEditor -p 'APKEditor-*.jar' -O xapk/APKEditor.jar
+            java -Xmx4g -jar xapk/APKEditor.jar m -i xapk/apks -o xapk/merged.apk
+            mv xapk/merged.apk input/source.apk
+          fi
+
       - name: Repackage and sign
         run: bash scripts/repackage.sh input/source.apk
+
+      - name: Salin file OBB (kalau ada)
+        run: |
+          [ -d xapk/all ] || exit 0
+          find xapk/all -name '*.obb' | while read -r f; do
+            OLD=$(python3 -c "import json;print(json.load(open('xapk/all/manifest.json'))['package_name'])")
+            NAME=$(basename "$f")
+            cp "$f" "dist/${NAME//$OLD/$NEW_PACKAGE}"
+          done
 
       - name: Upload result
         uses: actions/upload-artifact@v4
         with:
           name: repackaged-apk
-          path: dist/*.apk
+          path: dist/
           if-no-files-found: error
