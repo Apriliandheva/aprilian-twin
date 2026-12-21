@@ -1,0 +1,84 @@
+name: Repackage APK
+
+on:
+  workflow_dispatch:
+    inputs:
+      release_tag:
+        description: 'Tag release (kosong = release terbaru)'
+        required: false
+        default: ''
+      apk_file:
+        description: 'Nama file APK di Release'
+        required: true
+        default: 'AprilianValentino-v0.1.0-build16.apk'
+      new_package:
+        description: 'Package baru'
+        required: true
+        default: 'com.aprilian.twin.clone1'
+      output_name:
+        description: 'Nama file hasil'
+        required: true
+        default: 'AprilianTwin-clone.apk'
+
+permissions:
+  contents: read
+
+jobs:
+  repackage:
+    runs-on: ubuntu-latest
+    timeout-minutes: 60
+    env:
+      GH_TOKEN: ${{ github.token }}
+      RELEASE_TAG: ${{ inputs.release_tag }}
+      APK_FILE: ${{ inputs.apk_file }}
+      NEW_PACKAGE: ${{ inputs.new_package }}
+      OUTPUT_NAME: ${{ inputs.output_name }}
+    steps:
+      - name: Checkout
+        uses: actions/checkout@v4
+
+      - name: Extract project.zip
+        run: |
+          test -f project.zip || { echo "::error::project.zip tidak ada di root repo"; ls -la; exit 1; }
+          unzip -o project.zip -x '.github/*'
+
+      - name: Ambil APK
+        run: |
+          mkdir -p input
+          if [ -z "$RELEASE_TAG" ] && [ -f "$APK_FILE" ]; then
+            cp "$APK_FILE" input/source.apk
+          else
+            gh release download ${RELEASE_TAG:+"$RELEASE_TAG"} -R "$GITHUB_REPOSITORY" -p "$APK_FILE" -O input/source.apk || {
+              echo "::error::APK '$APK_FILE' tidak ditemukan di Release. Daftar release:"
+              gh release list -R "$GITHUB_REPOSITORY"
+              exit 1
+            }
+          fi
+          ls -lh input/source.apk
+          unzip -tq input/source.apk
+
+      - name: Setup JDK 17
+        uses: actions/setup-java@v4
+        with:
+          distribution: temurin
+          java-version: '17'
+
+      - name: Setup Android SDK
+        uses: android-actions/setup-android@v3
+
+      - name: Install build-tools
+        run: |
+          yes | sdkmanager --licenses > /dev/null 2>&1 || true
+          sdkmanager "build-tools;35.0.0"
+          echo "$ANDROID_HOME/build-tools/35.0.0" >> "$GITHUB_PATH"
+
+      - name: Repackage and sign
+        run: bash scripts/repackage.sh input/source.apk
+
+      - name: Upload result
+        uses: actions/upload-artifact@v4
+        with:
+          name: repackaged-apk
+          path: dist/*.apk
+          if-no-files-found: error
+
